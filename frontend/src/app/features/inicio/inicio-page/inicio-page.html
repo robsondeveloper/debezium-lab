@@ -1,0 +1,354 @@
+<app-pagina-cabecalho
+  tipo="sistema"
+  caminho="loja → Connect → Kafka"
+  titulo="Aprenda CDC vendo cada mudança sair do banco"
+>
+  <p>
+    <strong>Change Data Capture</strong> (CDC) transforma cada <code>INSERT</code>,
+    <code>UPDATE</code> e <code>DELETE</code> de um banco num <strong>evento</strong>, sem tocar no
+    código que escreve no banco. O <strong>Debezium</strong> faz isso lendo o
+    <em>log de transações</em>: no Postgres, o <strong>WAL</strong>, pela
+    <em>decodificação lógica</em> e um <strong>slot de replicação</strong>. Aqui o mesmo banco
+    <code>loja</code> alimenta dois caminhos: o <strong>Kafka Connect</strong> grava nos tópicos do
+    Kafka, e o <strong>Debezium Server</strong> grava em streams do Valkey. O terminal no rodapé
+    mostra cada SQL, chamada à API do Connect, leitura de tópico e comando no Valkey, com a CLI
+    equivalente.
+  </p>
+</app-pagina-cabecalho>
+
+<div class="grade-pagina">
+  <div class="lab">
+    <div class="callout">
+      <strong>Experimente</strong>
+      <ol>
+        <li>
+          Clique em <em>Preparar dados</em> e veja os passos: publications, REPLICA IDENTITY e os
+          conectores. Clique de novo: todos voltam como <code>já existia</code>.
+        </li>
+        <li>
+          Compare os slots <code>lab_loja</code> e <code>lab_server</code>: os dois ativos, cada um
+          com o próprio LSN confirmado.
+        </li>
+      </ol>
+      <p class="observe">
+        <strong>Observe:</strong> dois consumidores de CDC exigem <strong>dois slots</strong>: um
+        slot guarda uma única posição no WAL.
+      </p>
+    </div>
+
+    <section class="painel" aria-labelledby="titulo-pipeline">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-pipeline">O pipeline agora</h2>
+        <button
+          type="button"
+          class="botao botao--mini"
+          (click)="carregar()"
+          [disabled]="carregando()"
+        >
+          {{ carregando() ? 'Lendo…' : 'Atualizar' }}
+        </button>
+      </div>
+
+      @if (erro(); as mensagem) {
+        <p class="erro-msg" role="alert">{{ mensagem }}</p>
+      }
+
+      @if (status(); as s) {
+        <dl class="metricas">
+          <div>
+            <dt>Estado</dt>
+            <dd>
+              @if (saude(); as sd) {
+                <span [class]="classeEstado(sd.estado)">{{ rotuloEstado[sd.estado] }}</span>
+              } @else {
+                —
+              }
+            </dd>
+          </div>
+          <div>
+            <dt>Debezium</dt>
+            <dd>{{ s.versaoDebezium ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>Kafka Connect</dt>
+            <dd>{{ s.versaoConnect ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>Postgres</dt>
+            <dd>{{ s.versaoPostgres }}</dd>
+          </div>
+          <div>
+            <dt>wal_level</dt>
+            <dd>{{ s.walLevel }}</dd>
+          </div>
+          <div>
+            <dt>LSN atual</dt>
+            <dd class="mono">{{ s.lsnAtual }}</dd>
+          </div>
+          <div>
+            <dt>Eventos nos tópicos</dt>
+            <dd>{{ eventos() }}</dd>
+          </div>
+        </dl>
+
+        <div aria-live="polite">
+          @if (saude()?.detalhe; as detalhe) {
+            <p class="fraco detalhe">{{ detalhe }}</p>
+          }
+        </div>
+
+        <h3 class="subtitulo">Componentes</h3>
+        <ul class="componentes">
+          @for (c of s.componentes; track c.nome) {
+            <li>
+              <strong>{{ c.nome }}</strong>
+              <span [class]="classeEstado(c.estado)">{{
+                c.estado === 'ATIVO' ? 'no ar' : 'fora'
+              }}</span>
+              <span class="fraco">{{ c.detalhe }}</span>
+            </li>
+          }
+        </ul>
+
+        <h3 class="subtitulo">Conectores</h3>
+        <div class="rolagem-x" tabindex="0" role="region" aria-label="Tabela: conectores">
+          <table class="tabela tabela--compacta">
+            <caption class="sr-only">
+              Conectores registrados no Kafka Connect
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Conector</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Slot</th>
+                <th scope="col">Prefixo dos tópicos</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (c of s.conectores; track c.nome) {
+                <tr>
+                  <th scope="row" class="mono">{{ c.nome }}</th>
+                  <td><app-estado-conector [estado]="c.estado" /></td>
+                  <td class="mono">{{ c.slot ?? '—' }}</td>
+                  <td class="mono">{{ c.topicoPrefixo ?? '—' }}</td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="4" class="vazio">Nenhum conector: clique em Preparar dados.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="subtitulo">Slots de replicação</h3>
+        <app-tabela-slots [slots]="s.slots" />
+
+        <h3 class="subtitulo">Publications</h3>
+        <ul class="enderecos">
+          @for (p of s.publications; track p.nome) {
+            <li>
+              <code>{{ p.nome }}</code>
+              <span class="fraco">{{ p.tabelas.join(', ') || '(sem tabelas)' }}</span>
+            </li>
+          }
+        </ul>
+
+        <h3 class="subtitulo">Tópicos de CDC</h3>
+        <ul class="chips">
+          @for (t of s.topicos; track t.nome) {
+            <li class="chip">{{ t.nome }} · {{ t.mensagens }}</li>
+          } @empty {
+            <li class="fraco">Nenhum tópico ainda: eles nascem com o primeiro evento.</li>
+          }
+        </ul>
+      }
+
+      <div class="acoes acoes--rodape">
+        <button
+          type="button"
+          class="botao botao--primario"
+          (click)="preparar()"
+          [disabled]="ocupado()"
+        >
+          {{ ocupado() ? 'Trabalhando…' : 'Preparar dados' }}
+        </button>
+        @if (confirmandoRecriar()) {
+          <button
+            type="button"
+            class="botao botao--perigo-cheio"
+            (click)="recriar()"
+            [disabled]="ocupado()"
+          >
+            Confirmar: apagar conectores, offsets, slots e tópicos do lab e recriar
+          </button>
+          <button
+            type="button"
+            class="botao botao--fantasma"
+            (click)="confirmandoRecriar.set(false)"
+          >
+            Cancelar
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="botao botao--perigo"
+            (click)="recriar()"
+            [disabled]="ocupado()"
+          >
+            Recriar do zero
+          </button>
+        }
+      </div>
+      @if (confirmandoRecriar()) {
+        <p class="aviso-msg">
+          Isso para e apaga os conectores <code>lab-*</code> (com os offsets, pelo KIP-875), os
+          slots <code>lab_*</code> (nunca o <code>lab_server</code> do Debezium Server), as
+          publications do lab, a coluna <code>telefone</code> do módulo 8 e os tópicos
+          <code>lab.*</code> e <code>lab-transformado.*</code>. Depois tudo é criado de novo e o
+          snapshot inicial roda outra vez.
+        </p>
+      }
+
+      <div aria-live="polite">
+        @if (preparacao(); as p) {
+          <div class="ok-msg passos-preparacao">
+            <strong>{{ p.titulo }}: {{ p.dados.passos.length }} passos</strong>
+            @if (resumoPreparacao(); as r) {
+              <span>
+                · {{ r.CRIADO }} criados, {{ r.ATUALIZADO }} atualizados, {{ r.JA_EXISTIA }} já
+                existiam</span
+              >
+            }
+            <!-- A lista rola (max-height): tabindex deixa rolar pelo teclado -->
+            <ul tabindex="0" aria-label="Passos da preparação">
+              @for (passo of p.dados.passos; track $index) {
+                <li>
+                  <span
+                    class="badge"
+                    [class.badge--ok]="passo.situacao === 'CRIADO'"
+                    [class.badge--alerta]="passo.situacao === 'ATUALIZADO'"
+                    >{{ rotuloSituacao[passo.situacao] }}</span
+                  >
+                  {{ passo.descricao }}
+                </li>
+              }
+            </ul>
+          </div>
+        }
+      </div>
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-credenciais">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-credenciais">Endereços e comandos</h2>
+        <span class="painel__nota">APENAS PARA ESTUDO: senhas fixas, sem TLS</span>
+      </div>
+      @if (credenciais(); as c) {
+        <ul class="enderecos">
+          @for (e of c.enderecos; track e.url) {
+            <li>
+              <span>{{ e.nome }}</span>
+              @if (e.url.startsWith('http')) {
+                <a [href]="e.url" target="_blank" rel="noopener"
+                  ><code>{{ e.url }}</code></a
+                >
+              } @else {
+                <code>{{ e.url }}</code>
+              }
+            </li>
+          }
+        </ul>
+        <h3 class="subtitulo">Usuários do banco loja</h3>
+        <ul class="enderecos">
+          @for (u of c.usuarios; track u.usuario) {
+            <li>
+              <code>{{ u.usuario }} / {{ u.senha }}</code>
+              <span class="fraco">{{ u.papel }}</span>
+            </li>
+          }
+        </ul>
+        <p>{{ c.observacao }}</p>
+
+        <h3 class="subtitulo">Na linha de comando</h3>
+        <div class="comandos">
+          <app-botao-copiar [texto]="c.comandos.join('\n')" rotulo="Copiar os comandos" />
+          <pre
+            class="bloco-codigo"
+            tabindex="0"
+            role="region"
+            aria-label="Comandos de linha de comando"
+            >{{ c.comandos.join('\n') }}</pre>
+        </div>
+      } @else {
+        <p class="vazio">Lendo endereços…</p>
+      }
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-roteiro">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-roteiro">Roteiro sugerido</h2>
+        <span class="painel__nota">Do WAL cru ao Debezium Server.</span>
+      </div>
+      @for (g of gruposModulos; track g.grupo) {
+        <h3 class="subtitulo">{{ g.grupo }}</h3>
+        <ul class="roteiro">
+          @for (modulo of g.modulos; track modulo.rota) {
+            <li [attr.data-tipo]="modulo.tipo">
+              <a [routerLink]="'/' + modulo.rota">
+                <span class="roteiro__topo">
+                  <app-tipo-tag [tipo]="modulo.tipo" />
+                  <code>{{ modulo.caminho }}</code>
+                </span>
+                <strong>{{ modulo.titulo }}</strong>
+                <span class="roteiro__texto">{{ modulo.aprende }}</span>
+              </a>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+  </div>
+
+  <aside class="conceito" aria-labelledby="conceito-inicio">
+    <h2 id="conceito-inicio">Conceito</h2>
+
+    <h3>Por que ler o log em vez de consultar a tabela</h3>
+    <p>
+      Consultar a tabela de tempos em tempos (<em>polling</em>) perde deletes, perde estados
+      intermediários e pesa no banco. O log de transações já tem cada mudança, em ordem, com a
+      transação a que pertence. O CDC baseado em log lê essa fonte, com atraso de milissegundos.
+    </p>
+
+    <h3>WAL, decodificação lógica e slot</h3>
+    <p>
+      Com <code>wal_level=logical</code>, o Postgres escreve no WAL o suficiente para reconstruir as
+      linhas. Um <strong>slot de replicação lógica</strong> guarda até onde o consumidor confirmou
+      (<code>confirmed_flush_lsn</code>) e impede que o WAL depois disso seja reciclado. O plugin
+      <code>pgoutput</code> transforma o WAL em mensagens; a <strong>publication</strong> diz quais
+      tabelas entram.
+    </p>
+
+    <h3>Duas formas de rodar o Debezium</h3>
+    <ul>
+      <li>
+        <strong>Kafka Connect</strong>: o conector roda num worker do Connect, que guarda os offsets
+        num tópico e grava os eventos no Kafka.
+      </li>
+      <li>
+        <strong>Debezium Server</strong>: uma aplicação Quarkus sozinha, que lê o banco e entrega
+        num <em>sink</em> (aqui, streams do Valkey), sem Kafka.
+      </li>
+    </ul>
+
+    <app-tabela-endpoints [endpoints]="endpoints" />
+
+    <div class="callout callout--cuidado">
+      <strong>Cuidado</strong>
+      A API REST do Connect devolve a config dos conectores, inclusive
+      <code>database.password</code>, e aqui não tem autenticação (as portas só escutam em
+      <code>127.0.0.1</code>). Em produção: proteja a API, use um ConfigProvider para a senha e um
+      usuário só com <code>REPLICATION</code> e <code>SELECT</code>, como o <code>lab_cdc</code>.
+    </div>
+  </aside>
+</div>

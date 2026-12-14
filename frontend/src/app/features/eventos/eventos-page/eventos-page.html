@@ -1,0 +1,262 @@
+<app-pagina-cabecalho
+  tipo="evento"
+  caminho="lab.loja.clientes · lab.loja.produtos"
+  titulo="Eventos de mudança"
+>
+  <p>
+    Cada mudança numa linha vira um <strong>evento</strong> no tópico da tabela. A chave é a chave
+    primária; o valor é o <strong>envelope</strong> do Debezium: <code>before</code> (a linha
+    antes), <code>after</code> (depois), <code>source</code> (de onde veio: LSN, transação, tabela)
+    e <code>op</code> (<code>c</code>, <code>u</code>, <code>d</code> ou <code>r</code>). Os eventos
+    aparecem aqui ao vivo, empurrados pelo backend.
+  </p>
+</app-pagina-cabecalho>
+
+<div class="grade-pagina">
+  <div class="lab">
+    <div class="callout">
+      <strong>Experimente</strong>
+      <ol>
+        <li>Insira um cliente, mude a cidade dele e apague: veja c, u, d e o tombstone.</li>
+        <li>
+          Mude o estoque de um produto: em <code>produtos</code> (REPLICA IDENTITY DEFAULT) o
+          <code>before</code> vem nulo.
+        </li>
+        <li>Troque <code>produtos</code> para FULL e repita: agora o before vem completo.</li>
+      </ol>
+      <p class="observe">
+        <strong>Observe:</strong> o evento chega em milissegundos, e nada no código que escreve no
+        banco sabe que o Debezium existe.
+      </p>
+    </div>
+
+    <section class="painel" aria-labelledby="titulo-escrever">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-escrever">1. Mude o banco</h2>
+      </div>
+      <form class="formulario" (submit)="$event.preventDefault(); inserir()">
+        <div class="campo">
+          <label for="cli-nome">Nome</label>
+          <input id="cli-nome" [value]="form().nome" (input)="alterar('nome', valorDe($event))" />
+        </div>
+        <div class="campo">
+          <label for="cli-email">E-mail</label>
+          <input
+            id="cli-email"
+            type="email"
+            [value]="form().email"
+            (input)="alterar('email', valorDe($event))"
+          />
+        </div>
+        <div class="campo campo--curto">
+          <label for="cli-cidade">Cidade</label>
+          <input
+            id="cli-cidade"
+            [value]="form().cidade"
+            (input)="alterar('cidade', valorDe($event))"
+          />
+        </div>
+        <div class="acoes">
+          <button
+            type="submit"
+            class="botao botao--primario"
+            [disabled]="ocupado() || !!problema()"
+          >
+            INSERT em clientes
+          </button>
+        </div>
+      </form>
+      @if (problema(); as p) {
+        <p class="erro-campo">{{ p }}</p>
+      }
+
+      <div aria-live="polite">
+        @if (erro(); as mensagem) {
+          <p class="erro-msg" role="alert">{{ mensagem }}</p>
+        }
+        @if (aviso(); as mensagem) {
+          <p class="ok-msg">{{ mensagem }}</p>
+        }
+      </div>
+
+      <h3 class="subtitulo">Clientes (os 20 mais novos)</h3>
+      <div class="rolagem-x" tabindex="0" role="region" aria-label="Tabela: clientes">
+        <table class="tabela tabela--compacta">
+          <caption class="sr-only">
+            Clientes
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">id</th>
+              <th scope="col">Nome</th>
+              <th scope="col">Cidade</th>
+              <th scope="col">Ações</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (c of clientes().slice(0, 6); track c.id) {
+              <tr>
+                <th scope="row">{{ c.id }}</th>
+                <td>{{ c.nome }}</td>
+                <td>{{ c.cidade }}</td>
+                <td class="acoes">
+                  <button
+                    type="button"
+                    class="botao botao--mini"
+                    (click)="mudarCidade(c)"
+                    [disabled]="ocupado()"
+                    [attr.aria-label]="'UPDATE na cidade do cliente ' + c.id"
+                  >
+                    UPDATE
+                  </button>
+                  <button
+                    type="button"
+                    class="botao botao--mini botao--perigo"
+                    (click)="remover(c)"
+                    [disabled]="ocupado()"
+                    [attr.aria-label]="'DELETE do cliente ' + c.id"
+                  >
+                    DELETE
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <h3 class="subtitulo">Produtos</h3>
+      <div class="rolagem-x" tabindex="0" role="region" aria-label="Tabela: produtos">
+        <table class="tabela tabela--compacta">
+          <caption class="sr-only">
+            Produtos
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">id</th>
+              <th scope="col">Nome</th>
+              <th scope="col" class="num">Estoque</th>
+              <th scope="col">Ação</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (p of produtos(); track p.id) {
+              <tr>
+                <th scope="row">{{ p.id }}</th>
+                <td>{{ p.nome }}</td>
+                <td class="num">{{ p.estoque }}</td>
+                <td>
+                  <button
+                    type="button"
+                    class="botao botao--mini"
+                    (click)="mudarEstoque(p)"
+                    [disabled]="ocupado()"
+                    [attr.aria-label]="'Estoque + 1 no produto ' + p.id"
+                  >
+                    estoque + 1
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-identidade">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-identidade">2. REPLICA IDENTITY</h2>
+        <span class="painel__nota">o que o WAL guarda da linha antiga</span>
+      </div>
+      <div class="identidade">
+        @for (i of identidade(); track i.tabela) {
+          <div>
+            <strong>loja.{{ i.tabela }}</strong>
+            <span class="badge" [class.badge--ok]="i.modo === 'FULL'">{{ i.modo }}</span>
+            <button
+              type="button"
+              class="botao botao--mini"
+              (click)="trocarIdentidade(i)"
+              [disabled]="ocupado()"
+            >
+              Trocar para {{ i.modo === 'FULL' ? 'DEFAULT' : 'FULL' }}
+            </button>
+          </div>
+        }
+      </div>
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-ao-vivo">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-ao-vivo">3. Ao vivo</h2>
+        <span class="painel__nota">SSE: {{ fluxo.estado() }}</span>
+      </div>
+      <div class="chips" role="group" aria-label="Filtrar por tópico">
+        <button
+          type="button"
+          class="botao botao--mini"
+          [attr.aria-pressed]="filtro() === 'todos'"
+          (click)="filtro.set('todos')"
+        >
+          todos
+        </button>
+        <button
+          type="button"
+          class="botao botao--mini"
+          [attr.aria-pressed]="filtro() === 'clientes'"
+          (click)="filtro.set('clientes')"
+        >
+          clientes
+        </button>
+        <button
+          type="button"
+          class="botao botao--mini"
+          [attr.aria-pressed]="filtro() === 'produtos'"
+          (click)="filtro.set('produtos')"
+        >
+          produtos
+        </button>
+      </div>
+      <div class="eventos" tabindex="0" role="region" aria-label="Eventos recebidos">
+        @for (e of eventos(); track e.id) {
+          <app-evento-cdc [evento]="e" />
+        } @empty {
+          <p class="vazio">Nenhum evento ainda: mude o banco no painel 1.</p>
+        }
+      </div>
+    </section>
+  </div>
+
+  <aside class="conceito" aria-labelledby="conceito-eventos">
+    <h2 id="conceito-eventos">Conceito</h2>
+
+    <h3>O envelope</h3>
+    <p>
+      Num <code>INSERT</code>, <code>before</code> é nulo; num <code>DELETE</code>,
+      <code>after</code> é nulo. O <code>source</code> traz o LSN e o <code>txId</code>: eventos da
+      mesma transação têm o mesmo txId. <code>op=r</code> é uma linha lida pelo snapshot, não uma
+      mudança.
+    </p>
+
+    <h3>Tombstone</h3>
+    <p>
+      Depois de um delete, o Debezium manda um segundo registro com a mesma chave e valor
+      <strong>nulo</strong>. Num tópico compactado, ele diz ao Kafka que a chave pode sumir de vez.
+    </p>
+
+    <h3>REPLICA IDENTITY</h3>
+    <p>
+      Com <code>DEFAULT</code>, o WAL de um update ou delete só guarda a chave primária antiga, e o
+      before vem nulo (ou só com a PK no delete). Com <code>FULL</code>, guarda a linha inteira: o
+      before vem completo, ao custo de mais WAL. É uma config da tabela, não do Debezium.
+    </p>
+
+    <app-tabela-endpoints [endpoints]="endpoints" />
+
+    <div class="callout callout--cuidado">
+      <strong>Cuidado</strong>
+      O consumidor precisa ser idempotente: depois de uma falha, o Debezium pode reenviar eventos
+      (at-least-once). Use a chave e o LSN do source para descartar repetidos.
+    </div>
+  </aside>
+</div>

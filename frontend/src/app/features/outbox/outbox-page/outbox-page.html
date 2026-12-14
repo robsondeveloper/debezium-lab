@@ -1,0 +1,210 @@
+<app-pagina-cabecalho tipo="outbox" caminho="loja.outbox → lab.outbox.pedido" titulo="Outbox">
+  <p>
+    Gravar no banco e publicar um evento são duas operações em sistemas diferentes. Fazer as duas no
+    código (<strong>dual write</strong>) deixa uma janela em que uma acontece e a outra não. O
+    padrão <strong>outbox</strong> grava o evento numa tabela, <em>na mesma transação</em> do
+    pedido; o Debezium lê essa tabela pelo WAL e publica. A transação do banco vira a única fonte de
+    verdade.
+  </p>
+</app-pagina-cabecalho>
+
+<div class="grade-pagina">
+  <div class="lab">
+    <div class="callout">
+      <strong>Experimente</strong>
+      <ol>
+        <li>Crie um pedido com dual write marcando <em>cair antes de publicar</em>.</li>
+        <li>Faça o mesmo com outbox: o evento chega mesmo assim.</li>
+        <li>Crie um pedido outbox com rollback: nem pedido, nem evento.</li>
+      </ol>
+      <p class="observe">
+        <strong>Observe:</strong> a conciliação mostra o pedido do dual write sem evento. Com
+        outbox, isso não acontece.
+      </p>
+    </div>
+
+    <section class="painel" aria-labelledby="titulo-pedido">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-pedido">1. Crie um pedido</h2>
+      </div>
+      <div class="chips modos" role="group" aria-label="Modo de publicação">
+        <button
+          type="button"
+          class="botao"
+          [attr.aria-pressed]="modo() === 'DUAL_WRITE'"
+          (click)="escolherModo('DUAL_WRITE')"
+        >
+          Dual write
+        </button>
+        <button
+          type="button"
+          class="botao"
+          [attr.aria-pressed]="modo() === 'OUTBOX'"
+          (click)="escolherModo('OUTBOX')"
+        >
+          Outbox
+        </button>
+      </div>
+      <div class="acoes">
+        <label class="campo-check">
+          <input type="checkbox" [checked]="falhar()" (change)="falhar.set(marcadoDe($event))" />
+          Cair antes de publicar (depois do COMMIT)
+        </label>
+        <label class="campo-check">
+          <input
+            type="checkbox"
+            [checked]="rollback()"
+            [disabled]="modo() === 'DUAL_WRITE'"
+            (change)="rollback.set(marcadoDe($event))"
+          />
+          ROLLBACK em vez de COMMIT (só outbox)
+        </label>
+      </div>
+      <div class="acoes">
+        <button
+          type="button"
+          class="botao botao--primario"
+          (click)="criar()"
+          [disabled]="ocupado()"
+        >
+          Criar pedido
+        </button>
+      </div>
+
+      <div aria-live="polite">
+        @if (erro(); as mensagem) {
+          <p class="erro-msg" role="alert">{{ mensagem }}</p>
+        }
+        @for (r of resultados(); track r.pedidoId + r.modo + $index) {
+          <div class="resultado">
+            <p>
+              <strong>{{ r.modo === 'OUTBOX' ? 'Outbox' : 'Dual write' }}</strong> · pedido
+              {{ r.pedidoId }} · {{ r.pedidoNoBanco ? 'no banco' : 'não ficou no banco' }} ·
+              <span [class]="classeDestino(r.destinoEvento)">{{
+                rotuloDestino[r.destinoEvento]
+              }}</span>
+            </p>
+            <p class="fraco">{{ r.explicacao }}</p>
+          </div>
+        }
+      </div>
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-conciliacao">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-conciliacao">2. Conciliação</h2>
+        <button type="button" class="botao botao--mini" (click)="carregar()">Atualizar</button>
+      </div>
+      @if (estado(); as e) {
+        <dl class="metricas">
+          <div>
+            <dt>Linhas na outbox</dt>
+            <dd>{{ e.linhasOutbox }}</dd>
+          </div>
+          <div>
+            <dt>Eventos em {{ e.topico }}</dt>
+            <dd>{{ e.eventosNoTopico }}</dd>
+          </div>
+          <div>
+            <dt>Pedidos sem evento</dt>
+            <dd>
+              @if (e.pedidosSemEvento.length) {
+                <span class="badge badge--perigo">{{ e.pedidosSemEvento.length }}</span>
+              } @else {
+                <span class="badge badge--ok">0</span>
+              }
+            </dd>
+          </div>
+        </dl>
+        @if (e.pedidosSemEvento.length) {
+          <p class="aviso-msg">
+            Pedidos que existem no banco mas nunca viraram evento:
+            {{ e.pedidosSemEvento.join(', ') }}. Quem consome o tópico nunca vai saber deles.
+          </p>
+        }
+        <div class="rolagem-x" tabindex="0" role="region" aria-label="Tabela: pedidos">
+          <table class="tabela tabela--compacta">
+            <caption class="sr-only">
+              Pedidos mais recentes e quantos eventos cada um tem
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Pedido</th>
+                <th scope="col">Cliente</th>
+                <th scope="col" class="num">Total</th>
+                <th scope="col" class="num">Eventos</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (p of e.pedidos; track p.id) {
+                <tr>
+                  <th scope="row">{{ p.id }}</th>
+                  <td>{{ p.clienteId }}</td>
+                  <td class="num">{{ p.total }}</td>
+                  <td class="num">
+                    @if (p.eventos === 0) {
+                      <span class="badge badge--perigo">0</span>
+                    } @else {
+                      {{ p.eventos }}
+                    }
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="4" class="vazio">Nenhum pedido ainda.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-topico-outbox">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-topico-outbox">3. lab.outbox.pedido ao vivo</h2>
+      </div>
+      <div class="eventos" aria-live="polite">
+        @for (e of eventos(); track e.id) {
+          <app-evento-cdc [evento]="e" />
+        } @empty {
+          <p class="vazio">Os eventos novos de pedido aparecem aqui.</p>
+        }
+      </div>
+    </section>
+  </div>
+
+  <aside class="conceito" aria-labelledby="conceito-outbox">
+    <h2 id="conceito-outbox">Conceito</h2>
+
+    <h3>A janela do dual write</h3>
+    <p>
+      Publicar antes do COMMIT arrisca anunciar um pedido que vai sofrer rollback. Publicar depois
+      arrisca cair no meio e nunca anunciar. Não existe ordem segura sem uma transação que envolva o
+      banco e o Kafka juntos.
+    </p>
+
+    <h3>Outbox + CDC</h3>
+    <p>
+      O evento vira uma linha da tabela <code>outbox</code>, commitada junto com o pedido. O
+      conector <code>lab-outbox</code> só lê essa tabela, e a SMT
+      <strong>EventRouter</strong> transforma cada linha num evento: o tópico vem de
+      <code>aggregatetype</code>, a chave de <code>aggregateid</code>, o valor do
+      <code>payload</code> e o header <code>tipoEvento</code> do <code>type</code>.
+    </p>
+
+    <h3>Entrega</h3>
+    <p>
+      Continua at-least-once: o consumidor deve deduplicar pelo <code>id</code> da linha da outbox.
+      A tabela pode ser limpa logo depois do insert, porque o evento já está no WAL.
+    </p>
+
+    <app-tabela-endpoints [endpoints]="endpoints" />
+
+    <div class="callout callout--cuidado">
+      <strong>Cuidado</strong>
+      A outbox cresce para sempre se ninguém apagar as linhas. Apague em lote (ou logo depois de
+      inserir, no mesmo commit) e mantenha o payload pequeno: ele também ocupa o WAL.
+    </div>
+  </aside>
+</div>

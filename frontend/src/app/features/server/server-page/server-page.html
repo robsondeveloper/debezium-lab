@@ -1,0 +1,243 @@
+<app-pagina-cabecalho
+  tipo="server"
+  caminho="lab-server.loja.produtos"
+  titulo="Debezium Server → Valkey Streams"
+>
+  <p>
+    Nem todo mundo tem Kafka. O <strong>Debezium Server</strong> é uma aplicação sozinha que roda o
+    mesmo conector Postgres e entrega os eventos num <em>sink</em>: aqui,
+    <strong>streams do Valkey</strong> (um stream por tabela). Ele usa o próprio slot
+    (<code>lab_server</code>) e guarda o offset no Valkey. O backend não fala com o Debezium Server
+    pelo host: ele só existe na rede interna do compose.
+  </p>
+</app-pagina-cabecalho>
+
+<div class="grade-pagina">
+  <div class="lab">
+    <div class="callout">
+      <strong>Experimente</strong>
+      <ol>
+        <li>Mude um produto e compare o evento no Kafka com a entrada no stream.</li>
+        <li>
+          Rode
+          <code
+            >docker exec -it debezium-lab-valkey valkey-cli XRANGE lab-server.loja.produtos - +
+            COUNT 3</code
+          >.
+        </li>
+        <li>Veja o offset guardado em <code>metadata:debezium:offsets</code>.</li>
+      </ol>
+      <p class="observe">
+        <strong>Observe:</strong> o mesmo UPDATE chega aos dois destinos, por dois slots
+        independentes, com o mesmo LSN no source.
+      </p>
+    </div>
+
+    <section class="painel" aria-labelledby="titulo-server">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-server">1. O Debezium Server e os streams</h2>
+        <button type="button" class="botao botao--mini" (click)="carregar()">Atualizar</button>
+      </div>
+      @if (estado(); as e) {
+        <dl class="metricas">
+          <div>
+            <dt>Saúde</dt>
+            <dd>
+              <span
+                class="badge"
+                [class.badge--ok]="e.saude.estado === 'UP'"
+                [class.badge--perigo]="e.saude.estado !== 'UP'"
+                >{{ e.saude.estado }}</span
+              >
+            </dd>
+          </div>
+          @for (c of e.saude.checks; track c.nome) {
+            <div>
+              <dt>{{ c.nome }}</dt>
+              <dd>{{ c.estado }}</dd>
+            </div>
+          }
+        </dl>
+        <div class="rolagem-x" tabindex="0" role="region" aria-label="Tabela: streams">
+          <table class="tabela tabela--compacta">
+            <caption class="sr-only">
+              Streams do Debezium Server no Valkey
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Stream</th>
+                <th scope="col" class="num">Entradas</th>
+                <th scope="col">Última</th>
+                <th scope="col">Ver</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (s of e.streams; track s.chave) {
+                <tr>
+                  <th scope="row" class="mono">{{ s.chave }}</th>
+                  <td class="num">{{ s.tamanho }}</td>
+                  <td class="mono">{{ s.ultimoId ?? '—' }}</td>
+                  <td>
+                    <button
+                      type="button"
+                      class="botao botao--mini"
+                      [attr.aria-pressed]="s.chave === stream()"
+                      (click)="lerEntradas(s.chave)"
+                      [attr.aria-label]="'Ver entradas de ' + s.chave"
+                    >
+                      entradas
+                    </button>
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="4" class="vazio">Nenhum stream ainda.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <h3 class="subtitulo">Offsets (metadata:debezium:offsets)</h3>
+        @for (o of e.offsets; track o.campo) {
+          <app-visor-json [valor]="valorEntrada({ valor: o.valor })" [rotulo]="o.campo" />
+        } @empty {
+          <p class="vazio">Nenhum offset gravado.</p>
+        }
+      }
+      <div aria-live="polite">
+        @if (erro(); as mensagem) {
+          <p class="erro-msg" role="alert">{{ mensagem }}</p>
+        }
+      </div>
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-comparar-server">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-comparar-server">2. Kafka × Valkey</h2>
+      </div>
+      <form class="formulario" (submit)="$event.preventDefault(); comparar()">
+        <div class="campo campo--curto">
+          <label for="server-produto">id do produto</label>
+          <input
+            id="server-produto"
+            type="number"
+            min="1"
+            [value]="produtoId()"
+            (input)="produtoId.set(numeroDe($event, 7))"
+          />
+        </div>
+        <div class="acoes">
+          <button type="submit" class="botao botao--primario" [disabled]="ocupado()">
+            UPDATE e comparar
+          </button>
+        </div>
+      </form>
+      @if (comparacao(); as c) {
+        <div class="grade-2">
+          <div>
+            <h3 class="subtitulo">Kafka · lab.loja.produtos ({{ formatarBytes(c.bytesKafka) }})</h3>
+            @if (c.kafka; as k) {
+              <app-evento-cdc [evento]="k" />
+            } @else {
+              <p class="vazio">Não chegou a tempo.</p>
+            }
+          </div>
+          <div>
+            <h3 class="subtitulo">Valkey · {{ stream() }} ({{ formatarBytes(c.bytesValkey) }})</h3>
+            @if (c.valkey; as v) {
+              <p class="fraco">
+                id <code>{{ v.id }}</code> · campos {{ v.campos.join(', ') }}
+                @if (v.op) {
+                  · <span [class]="classeOp(v.op)">{{ rotuloOp[v.op] }}</span>
+                }
+              </p>
+              <app-visor-json [valor]="valorEntrada(v)" rotulo="value" [aberto]="true" />
+            } @else {
+              <p class="vazio">Não chegou a tempo.</p>
+            }
+          </div>
+        </div>
+      }
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-entradas">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-entradas">3. Últimas entradas de {{ stream() }}</h2>
+      </div>
+      <div class="rolagem-x" tabindex="0" role="region" aria-label="Tabela: entradas do stream">
+        <table class="tabela tabela--compacta">
+          <caption class="sr-only">
+            Entradas do stream
+            {{
+              stream()
+            }}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">id</th>
+              <th scope="col">Quando</th>
+              <th scope="col">op</th>
+              <th scope="col">key</th>
+              <th scope="col" class="num">Bytes</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (en of entradas(); track en.id) {
+              <tr>
+                <th scope="row" class="mono">{{ en.id }}</th>
+                <td>{{ en.instante | date: 'HH:mm:ss.SSS' }}</td>
+                <td>
+                  @if (en.op) {
+                    <span [class]="classeOp(en.op)">{{ en.op }}</span>
+                  }
+                </td>
+                <td class="mono quebra">{{ en.chave }}</td>
+                <td class="num">{{ en.bytes }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="5" class="vazio">Nenhuma entrada.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <aside class="conceito" aria-labelledby="conceito-server">
+    <h2 id="conceito-server">Conceito</h2>
+
+    <h3>Connect × Server</h3>
+    <p>
+      Os dois rodam o mesmo conector. O Connect é um cluster de workers, com offsets e config em
+      tópicos do Kafka e uma API REST. O Server é um processo Quarkus configurado por um
+      <code>application.properties</code>, com um único sink.
+    </p>
+
+    <h3>Streams do Valkey</h3>
+    <p>
+      Um stream é um log só de acréscimos dentro do Valkey, parecido com uma partição do Kafka. Cada
+      entrada tem um id <code>ms-seq</code> e campos; aqui, <code>key</code> e
+      <code>value</code> com o evento em JSON. Consumidores podem ler com <code>XREAD</code> ou em
+      grupos com <code>XREADGROUP</code>.
+    </p>
+
+    <h3>Offsets e histórico</h3>
+    <p>
+      Sem Kafka, o Server guarda o offset num hash do próprio Valkey. Se esse hash sumir, ele refaz
+      o snapshot, conforme o <code>snapshot.mode</code>.
+    </p>
+
+    <app-tabela-endpoints [endpoints]="endpoints" />
+
+    <div class="callout callout--cuidado">
+      <strong>Cuidado</strong>
+      Streams crescem na memória. Em produção, apare o que já foi consumido (<code
+        >XTRIM ... MAXLEN</code
+      >
+      ou <code>MINID</code>) e configure a persistência do Valkey, ou um restart perde os eventos
+      não consumidos.
+    </div>
+  </aside>
+</div>

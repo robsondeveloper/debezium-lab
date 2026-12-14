@@ -1,0 +1,201 @@
+<app-pagina-cabecalho
+  tipo="wal"
+  caminho="slot lab_espiar · test_decoding"
+  titulo="Decodificação lógica por baixo"
+>
+  <p>
+    Antes de qualquer Debezium: o Postgres escreve toda mudança no <strong>WAL</strong> (write-ahead
+    log), e cada posição nele é um <strong>LSN</strong>. Com <code>wal_level=logical</code>, um
+    <strong>slot de replicação lógica</strong> e um plugin de saída transformam o WAL em mudanças
+    legíveis. Aqui o plugin é o <code>test_decoding</code>, que escreve texto; o Debezium usa o
+    <code>pgoutput</code>, que envia mensagens binárias.
+  </p>
+</app-pagina-cabecalho>
+
+<div class="grade-pagina">
+  <div class="lab">
+    <div class="callout">
+      <strong>Experimente</strong>
+      <ol>
+        <li>Crie o slot espião e faça um <code>UPDATE</code> num produto.</li>
+        <li>
+          Clique em <em>Espiar</em> duas vezes (o peek não consome) e depois em <em>Consumir</em> (o
+          get avança o slot).
+        </li>
+        <li>
+          Gere 20 mudanças e veja o WAL retido do <code>lab_espiar</code> crescer enquanto ninguém o
+          consome. Depois descarte o slot.
+        </li>
+      </ol>
+      <p class="observe">
+        <strong>Observe:</strong> é exatamente isso que o Debezium faz, com o plugin
+        <code>pgoutput</code> em vez do <code>test_decoding</code>.
+      </p>
+    </div>
+
+    <section class="painel" aria-labelledby="titulo-wal">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-wal">1. O WAL e os slots</h2>
+        <label class="campo-check">
+          <input
+            type="checkbox"
+            [checked]="automatico()"
+            (change)="automatico.set(!automatico())"
+          />
+          Atualizar a cada 4 s
+        </label>
+      </div>
+      @if (estado(); as e) {
+        <dl class="metricas">
+          <div>
+            <dt>wal_level</dt>
+            <dd>{{ e.walLevel }}</dd>
+          </div>
+          <div>
+            <dt>LSN atual</dt>
+            <dd class="mono">{{ e.lsnAtual }}</dd>
+          </div>
+          <div>
+            <dt>LSN em número</dt>
+            <dd class="mono">{{ e.lsnAtualNumero }}</dd>
+          </div>
+          <div>
+            <dt>Segmento do WAL</dt>
+            <dd class="mono quebra">{{ e.segmentoAtual }}</dd>
+          </div>
+        </dl>
+        <app-tabela-slots [slots]="e.slots" />
+      } @else {
+        <p class="vazio">Lendo o WAL…</p>
+      }
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-espiao">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-espiao">2. O slot espião</h2>
+        <span class="painel__nota">{{
+          estado()?.espiaoExiste ? 'lab_espiar existe' : 'sem slot espião'
+        }}</span>
+      </div>
+      <div class="acoes">
+        <button
+          type="button"
+          class="botao botao--primario"
+          (click)="criar()"
+          [disabled]="ocupado() || estado()?.espiaoExiste"
+        >
+          Criar slot espião
+        </button>
+        <button type="button" class="botao" (click)="alterar()" [disabled]="ocupado()">
+          UPDATE num produto
+        </button>
+        <button type="button" class="botao" (click)="gerarLote()" [disabled]="ocupado()">
+          Gerar 20 mudanças
+        </button>
+        <button
+          type="button"
+          class="botao botao--tipo"
+          (click)="espiar()"
+          [disabled]="ocupado() || !estado()?.espiaoExiste"
+        >
+          Espiar (peek)
+        </button>
+        <button
+          type="button"
+          class="botao botao--tipo"
+          (click)="consumir()"
+          [disabled]="ocupado() || !estado()?.espiaoExiste"
+        >
+          Consumir (get)
+        </button>
+        <button
+          type="button"
+          class="botao botao--perigo"
+          (click)="remover()"
+          [disabled]="ocupado()"
+        >
+          Descartar slot
+        </button>
+      </div>
+
+      <div aria-live="polite">
+        @if (erro(); as mensagem) {
+          <p class="erro-msg" role="alert">{{ mensagem }}</p>
+        }
+        @if (aviso(); as mensagem) {
+          <p class="ok-msg">{{ mensagem }}</p>
+        }
+        @if (lote(); as l) {
+          <p class="fraco">
+            Lote: LSN {{ l.lsnInicial }} → {{ l.lsnFinal }} ({{
+              l.lsnFinalNumero - l.lsnInicialNumero
+            }}
+            bytes de WAL para {{ l.quantidade }} mudanças).
+          </p>
+        }
+      </div>
+
+      @if (leitura(); as l) {
+        <h3 class="subtitulo">
+          {{ l.modo === 'PEEK' ? 'Peek: lido sem consumir' : 'Get: lido e consumido' }} ·
+          {{ l.mudancas.length }} linhas
+        </h3>
+        <p class="fraco">
+          confirmed_flush_lsn: <code>{{ l.confirmadoAntes }}</code> →
+          <code>{{ l.confirmadoDepois }}</code>
+          @if (l.confirmadoAntes === l.confirmadoDepois) {
+            <span class="badge">não avançou</span>
+          } @else {
+            <span class="badge badge--ok">avançou</span>
+          }
+        </p>
+        <ul class="linhas-wal" tabindex="0" aria-label="Mudanças decodificadas do WAL">
+          @for (m of l.mudancas; track $index) {
+            <li [attr.data-linha]="tipoLinha(m.dados)">
+              <span>{{ m.lsn }}</span><span>{{ m.xid }}</span
+              ><span>{{ m.dados }}</span>
+            </li>
+          } @empty {
+            <li class="vazio">Nenhuma mudança pendente no slot.</li>
+          }
+        </ul>
+      }
+    </section>
+  </div>
+
+  <aside class="conceito" aria-labelledby="conceito-wal">
+    <h2 id="conceito-wal">Conceito</h2>
+
+    <h3>WAL e LSN</h3>
+    <p>
+      Antes de mudar uma página de dados, o Postgres grava a mudança no WAL. O
+      <strong>LSN</strong> (log sequence number) é a posição em bytes nesse log, escrita como
+      <code>0/1C14DD8</code>: os 32 bits altos e os baixos em hexadecimal. O WAL é dividido em
+      segmentos de 16 MB e reciclado quando ninguém mais precisa dele.
+    </p>
+
+    <h3>Slot de replicação</h3>
+    <p>
+      O slot é a "memória" do consumidor no servidor: guarda o <code>confirmed_flush_lsn</code> (até
+      onde o consumidor confirmou) e o <code>restart_lsn</code> (de onde ele pode precisar reler).
+      Enquanto o slot existir, o WAL a partir do <code>restart_lsn</code> não é apagado, mesmo que o
+      consumidor suma.
+    </p>
+
+    <h3>peek × get</h3>
+    <p>
+      <code>peek_changes</code> só olha. <code>get_changes</code> lê e confirma, como um consumidor
+      de verdade faz depois de processar. O Debezium recebe as mudanças pelo protocolo de replicação
+      (streaming) e confirma o LSN quando o Kafka Connect grava o offset.
+    </p>
+
+    <app-tabela-endpoints [endpoints]="endpoints" />
+
+    <div class="callout callout--cuidado">
+      <strong>Cuidado</strong>
+      Um slot esquecido segura WAL para sempre e pode encher o disco do banco. Por isso o espião tem
+      botão de descarte e o <em>Recriar</em> remove os slots <code>lab_*</code>. Em produção,
+      monitore o WAL retido e considere <code>max_slot_wal_keep_size</code> (módulo 10).
+    </div>
+  </aside>
+</div>

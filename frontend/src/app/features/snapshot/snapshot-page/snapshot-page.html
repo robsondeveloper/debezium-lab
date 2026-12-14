@@ -1,0 +1,226 @@
+<app-pagina-cabecalho tipo="snapshot" caminho="loja.debezium_signal" titulo="Snapshot">
+  <p>
+    O WAL só tem as mudanças recentes. Para o tópico começar com a tabela inteira, o conector faz um
+    <strong>snapshot</strong>: lê as linhas existentes e emite um evento <code>op=r</code> para cada
+    uma, e só depois passa a seguir o WAL. O <strong>snapshot incremental</strong> relê uma tabela
+    em janelas, com o conector rodando, a pedido de um <em>sinal</em>.
+  </p>
+</app-pagina-cabecalho>
+
+<div class="grade-pagina">
+  <div class="lab">
+    <div class="callout">
+      <strong>Experimente</strong>
+      <ol>
+        <li>Veja o modo configurado e as linhas de cada tabela.</li>
+        <li>
+          Dispare um snapshot incremental de <code>loja.produtos</code> com 10 UPDATEs durante a
+          leitura.
+        </li>
+        <li>Analise o tópico: o último evento de cada produto bate com o banco.</li>
+      </ol>
+      <p class="observe">
+        <strong>Observe:</strong> mesmo com mudanças no meio do snapshot, nenhuma linha fica com o
+        valor antigo: o Debezium descarta da janela as linhas que mudaram no WAL enquanto ela era
+        lida.
+      </p>
+    </div>
+
+    <section class="painel" aria-labelledby="titulo-modos">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-modos">1. Modos de snapshot</h2>
+        <span class="painel__nota">configurado: {{ estado()?.modoConfigurado ?? '—' }}</span>
+      </div>
+      @if (estado(); as e) {
+        <dl class="metricas">
+          @for (t of e.tabelas; track t.tabela) {
+            <div>
+              <dt>{{ t.tabela }}</dt>
+              <dd>{{ t.linhas }} linhas</dd>
+            </div>
+          }
+        </dl>
+        <div class="rolagem-x" tabindex="0" role="region" aria-label="Tabela: modos de snapshot">
+          <table class="tabela tabela--compacta">
+            <caption class="sr-only">
+              Modos de snapshot
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">snapshot.mode</th>
+                <th scope="col">O que faz</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (m of e.modos; track m.modo) {
+                <tr>
+                  <th scope="row" class="mono">
+                    {{ m.modo }}
+                    @if (m.modo === e.modoConfigurado) {
+                      <span class="badge badge--tipo">em uso</span>
+                    }
+                  </th>
+                  <td>{{ m.descricao }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-incremental">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-incremental">2. Snapshot incremental</h2>
+      </div>
+      <div class="formulario">
+        <div class="campo campo--curto">
+          <label for="snap-tabela">Tabela</label>
+          <select id="snap-tabela" (change)="tabela.set(valorDe($event))">
+            @for (t of tabelas; track t) {
+              <option [value]="t" [selected]="t === tabela()">{{ t }}</option>
+            }
+          </select>
+        </div>
+        <label class="campo-check">
+          <input
+            type="checkbox"
+            [checked]="alterarDurante()"
+            (change)="alterarDurante.set(marcadoDe($event))"
+          />
+          10 UPDATEs durante a leitura (só em produtos)
+        </label>
+        <div class="acoes">
+          <button
+            type="button"
+            class="botao botao--primario"
+            (click)="disparar()"
+            [disabled]="ocupado()"
+          >
+            Disparar sinal
+          </button>
+          <button
+            type="button"
+            class="botao botao--tipo"
+            (click)="analisar()"
+            [disabled]="ocupado()"
+          >
+            Analisar o tópico
+          </button>
+        </div>
+      </div>
+
+      <div aria-live="polite">
+        @if (erro(); as mensagem) {
+          <p class="erro-msg" role="alert">{{ mensagem }}</p>
+        }
+        @if (sinal(); as s) {
+          <p class="ok-msg">
+            Sinal <code>{{ s.sinalId }}</code> gravado em loja.debezium_signal para
+            {{ s.tabela }} ({{ s.alteracoes }} UPDATEs durante a leitura, a partir do LSN
+            {{ s.lsnInicial }}). Espere alguns segundos e analise.
+          </p>
+        }
+      </div>
+
+      @if (analise(); as a) {
+        <dl class="metricas">
+          <div>
+            <dt>Eventos lidos</dt>
+            <dd>{{ a.eventosLidos }}</dd>
+          </div>
+          <div>
+            <dt>Por op</dt>
+            <dd>{{ resumirOps(a.porOp) }}</dd>
+          </div>
+          <div>
+            <dt>Do snapshot incremental</dt>
+            <dd>{{ a.incrementais }}</dd>
+          </div>
+          <div>
+            <dt>Chaves × linhas no banco</dt>
+            <dd>{{ a.chaves }} × {{ a.linhasNoBanco }}</dd>
+          </div>
+          <div>
+            <dt>Resultado</dt>
+            <dd>
+              @if (a.consistente) {
+                <span class="badge badge--ok">consistente</span>
+              } @else {
+                <span class="badge badge--perigo">{{ a.divergencias.length }} divergências</span>
+              }
+            </dd>
+          </div>
+        </dl>
+        @if (a.divergencias.length) {
+          <app-visor-json [valor]="a.divergencias" rotulo="divergências" />
+        }
+      }
+    </section>
+
+    @if (estado()?.sinais?.length) {
+      <section class="painel" aria-labelledby="titulo-sinais">
+        <div class="painel__topo">
+          <h2 class="painel__titulo" id="titulo-sinais">3. A tabela de sinais</h2>
+        </div>
+        <div class="rolagem-x" tabindex="0" role="region" aria-label="Tabela: sinais">
+          <table class="tabela tabela--compacta">
+            <caption class="sr-only">
+              Linhas de loja.debezium_signal
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">id</th>
+                <th scope="col">type</th>
+                <th scope="col">data</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (s of estado()!.sinais; track s.id) {
+                <tr>
+                  <th scope="row" class="mono">{{ s.id }}</th>
+                  <td class="mono">{{ s.tipo }}</td>
+                  <td class="mono quebra">{{ s.dados }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+  </div>
+
+  <aside class="conceito" aria-labelledby="conceito-snapshot">
+    <h2 id="conceito-snapshot">Conceito</h2>
+
+    <h3>Snapshot inicial</h3>
+    <p>
+      Na primeira subida, o conector anota o LSN atual, lê as tabelas numa transação com isolamento
+      repetível e emite <code>op=r</code>. Depois segue o WAL a partir do LSN anotado. Sem isso o
+      consumidor só veria as linhas que mudassem dali em diante.
+    </p>
+
+    <h3>Snapshot incremental (DBLog)</h3>
+    <p>
+      Lê a tabela em janelas pela chave primária, intercaladas com o WAL. Pode ser pedido a qualquer
+      momento por um sinal, não trava a tabela e retoma de onde parou se o conector reiniciar. Os
+      eventos saem com <code>source.snapshot = "incremental"</code>.
+    </p>
+
+    <h3>Sinais</h3>
+    <p>
+      A tabela <code>debezium_signal</code> está na publication: o conector vê o INSERT no WAL e
+      executa o pedido (snapshot, parar snapshot, log). Também dá para mandar sinais por um tópico
+      do Kafka.
+    </p>
+
+    <app-tabela-endpoints [endpoints]="endpoints" />
+
+    <div class="callout callout--cuidado">
+      <strong>Cuidado</strong>
+      Um snapshot de tabela grande gera muitos eventos de uma vez: os consumidores precisam aguentar
+      a rajada. Prefira o incremental para tabelas grandes ou para reprocessar com o conector em
+      produção.
+    </div>
+  </aside>
+</div>

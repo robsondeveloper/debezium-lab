@@ -1,0 +1,285 @@
+<app-pagina-cabecalho tipo="conector" caminho="/connectors/lab-loja" titulo="Conector Postgres">
+  <p>
+    O conector <code>lab-loja</code> roda dentro do <strong>Kafka Connect</strong>: lê o slot
+    <code>lab_loja</code> com o plugin <code>pgoutput</code> e grava um tópico por tabela
+    (<code>lab.loja.clientes</code>, <code>lab.loja.produtos</code>…). Tudo nele se controla pela
+    <strong>API REST</strong> do Connect: a config é um JSON, e pausar, parar e reiniciar são
+    chamadas HTTP.
+  </p>
+</app-pagina-cabecalho>
+
+<div class="grade-pagina">
+  <div class="lab">
+    <div class="callout">
+      <strong>Experimente</strong>
+      <ol>
+        <li>Leia a config explicada campo a campo.</li>
+        <li>
+          Pause, faça 3 <code>INSERT</code>s e retome: os eventos chegam atrasados, sem perda.
+        </li>
+        <li>
+          Pare o conector e leia o offset (LSN) guardado; compare com o LSN confirmado no slot.
+        </li>
+      </ol>
+      <p class="observe">
+        <strong>Observe:</strong> o Connect guarda o offset em <code>lab-connect-offsets</code>; o
+        Postgres guarda a posição confirmada no slot.
+      </p>
+    </div>
+
+    <section class="painel" aria-labelledby="titulo-conector">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-conector">1. O conector</h2>
+        <button type="button" class="botao botao--mini" (click)="carregar()">Atualizar</button>
+      </div>
+      <ul class="chips seletor" aria-label="Conectores">
+        @for (c of conectores(); track c.nome) {
+          <li>
+            <button
+              type="button"
+              class="botao botao--mini"
+              [attr.aria-pressed]="c.nome === nome()"
+              (click)="escolher(c.nome)"
+            >
+              {{ c.nome }} · {{ c.estado ?? 'sem status' }}
+            </button>
+          </li>
+        }
+      </ul>
+
+      @if (detalhe(); as d) {
+        <dl class="metricas">
+          <div>
+            <dt>Estado</dt>
+            <dd><app-estado-conector [estado]="d.resumo.estado" /></dd>
+          </div>
+          <div>
+            <dt>Tarefas</dt>
+            <dd>
+              @for (t of d.resumo.tarefas; track t.id) {
+                <span>#{{ t.id }} </span><app-estado-conector [estado]="t.estado" />
+              } @empty {
+                nenhuma
+              }
+            </dd>
+          </div>
+          <div>
+            <dt>Slot</dt>
+            <dd class="mono">{{ d.resumo.slot ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>Tópicos</dt>
+            <dd>{{ d.topicos.length }}</dd>
+          </div>
+        </dl>
+        @for (t of d.resumo.tarefas; track t.id) {
+          @if (t.trace) {
+            <pre class="bloco-codigo trace" tabindex="0">{{ t.trace }}</pre>
+          }
+        }
+
+        <div class="acoes">
+          <button
+            type="button"
+            class="botao"
+            (click)="agir('pausar')"
+            [disabled]="ocupado() || !permitidas().has('pausar')"
+          >
+            Pausar
+          </button>
+          <button
+            type="button"
+            class="botao botao--primario"
+            (click)="agir('retomar')"
+            [disabled]="ocupado() || !permitidas().has('retomar')"
+          >
+            Retomar
+          </button>
+          <button
+            type="button"
+            class="botao"
+            (click)="agir('parar')"
+            [disabled]="ocupado() || !permitidas().has('parar')"
+          >
+            Parar (stop)
+          </button>
+          <button type="button" class="botao" (click)="reiniciar()" [disabled]="ocupado()">
+            Reiniciar
+          </button>
+          <button
+            type="button"
+            class="botao botao--fantasma"
+            (click)="restaurar()"
+            [disabled]="ocupado()"
+          >
+            Reaplicar config do lab
+          </button>
+        </div>
+      }
+
+      <div aria-live="polite">
+        @if (erro(); as mensagem) {
+          <p class="erro-msg" role="alert">{{ mensagem }}</p>
+        }
+        @if (aviso(); as mensagem) {
+          <p class="ok-msg">{{ mensagem }}</p>
+        }
+      </div>
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-atraso">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-atraso">2. Pausar sem perder eventos</h2>
+        <span class="painel__nota">lab.loja.clientes ao vivo</span>
+      </div>
+      <div class="acoes">
+        <button
+          type="button"
+          class="botao botao--tipo"
+          (click)="inserirTres()"
+          [disabled]="ocupado()"
+        >
+          3 INSERTs em clientes
+        </button>
+      </div>
+      <div class="eventos" aria-live="polite">
+        @for (e of eventosClientes(); track e.id) {
+          <app-evento-cdc [evento]="e" />
+        } @empty {
+          <p class="vazio">Os eventos novos de lab.loja.clientes aparecem aqui.</p>
+        }
+      </div>
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-offsets">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-offsets">3. Offsets (KIP-875)</h2>
+      </div>
+      <div class="acoes">
+        <button
+          type="button"
+          class="botao botao--tipo"
+          (click)="lerOffsets()"
+          [disabled]="ocupado()"
+        >
+          Ler offsets
+        </button>
+        @if (confirmandoApagar()) {
+          <button
+            type="button"
+            class="botao botao--perigo-cheio"
+            (click)="apagarOffsets()"
+            [disabled]="ocupado()"
+          >
+            Confirmar: apagar os offsets
+          </button>
+          <button
+            type="button"
+            class="botao botao--fantasma"
+            (click)="confirmandoApagar.set(false)"
+          >
+            Cancelar
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="botao botao--perigo"
+            (click)="apagarOffsets()"
+            [disabled]="ocupado()"
+          >
+            Apagar offsets
+          </button>
+        }
+      </div>
+      @if (confirmandoApagar()) {
+        <p class="aviso-msg">
+          Só funciona com o conector parado (stop); rodando, o Connect recusa com 400 e o lab mostra
+          409.
+        </p>
+      }
+      @if (offsets(); as o) {
+        <dl class="metricas">
+          <div>
+            <dt>LSN no offset do Connect</dt>
+            <dd class="mono">{{ o.lsn ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>LSN confirmado no slot {{ o.slot }}</dt>
+            <dd class="mono">{{ o.slotConfirmado ?? '—' }}</dd>
+          </div>
+        </dl>
+        <app-visor-json [valor]="o.offsets" rotulo="offsets" [aberto]="true" />
+      }
+    </section>
+
+    @if (detalhe(); as d) {
+      <section class="painel" aria-labelledby="titulo-config">
+        <div class="painel__topo">
+          <h2 class="painel__titulo" id="titulo-config">4. A config, campo a campo</h2>
+          <span class="painel__nota">{{ d.config.length }} campos</span>
+        </div>
+        <div class="rolagem-x" tabindex="0" role="region" aria-label="Tabela: config do conector">
+          <table class="tabela tabela--compacta config">
+            <caption class="sr-only">
+              Config de
+              {{
+                d.resumo.nome
+              }}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Campo</th>
+                <th scope="col">Valor</th>
+                <th scope="col">Para que serve</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (c of d.config; track c.chave) {
+                <tr>
+                  <th scope="row" class="mono">{{ c.chave }}</th>
+                  <td class="mono quebra">{{ c.valor }}</td>
+                  <td>{{ c.explicacao ?? '' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+  </div>
+
+  <aside class="conceito" aria-labelledby="conceito-conector">
+    <h2 id="conceito-conector">Conceito</h2>
+
+    <h3>Conector, tarefa e worker</h3>
+    <p>
+      O <strong>worker</strong> é o processo do Kafka Connect. O <strong>conector</strong> é a
+      config; a <strong>tarefa</strong> é quem trabalha. O conector Postgres tem sempre uma tarefa,
+      porque um slot só aceita um leitor.
+    </p>
+
+    <h3>Duas posições</h3>
+    <p>
+      O Connect guarda o <em>offset</em> (o LSN do último evento gravado) no tópico
+      <code>lab-connect-offsets</code>. Depois de gravar, o Debezium confirma esse LSN no slot, e o
+      Postgres pode liberar o WAL anterior. Se o Connect cair entre gravar o evento e gravar o
+      offset, os eventos depois do último offset são reenviados: a entrega é <em>at-least-once</em>.
+    </p>
+
+    <h3>pause × stop</h3>
+    <p>
+      <code>pause</code> mantém as tarefas alocadas, só sem ler. <code>stop</code> (Kafka 3.5+)
+      desliga as tarefas e é o único estado em que os offsets podem ser alterados ou apagados pela
+      API.
+    </p>
+
+    <app-tabela-endpoints [endpoints]="endpoints" />
+
+    <div class="callout callout--cuidado">
+      <strong>Cuidado</strong>
+      Apagar o conector (<code>DELETE /connectors/lab-loja</code>) não apaga os offsets: um conector
+      novo com o mesmo nome continua de onde o antigo parou. Para começar do zero, pare, apague os
+      offsets e só então apague o conector (é o que o <em>Recriar</em> faz).
+    </div>
+  </aside>
+</div>

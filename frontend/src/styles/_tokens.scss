@@ -1,0 +1,74 @@
+// Tokens do Debezium Lab.
+// Paleta "sismógrafo": papel quente de registro contínuo, tinta ameixa-escura e marca coral (só sobre fundo escuro),
+// lembrando a agulha que risca cada mudança do banco no instante em que ela acontece: o WAL virando eventos. Inspirada
+// na ideia de captura de mudanças, sem usar logotipo nem marca. Cada área do lab (sistema, WAL, conector, eventos,
+// snapshot, SMT, outbox, schema, Debezium Server, falhas e API) tem uma "cor de tipo" usada de forma consistente:
+// navegação, cabeçalhos, etiquetas e destaques. Todas têm contraste ≥ 4,5:1 sobre branco, sobre o fundo, sobre
+// --superficie-2 e sobre o próprio tom claro (color-mix até 18% com branco) que tags, badges e chips usam (WCAG AA),
+// conferido por scripts/contraste.py (README, Frontend).
+:root {
+  --bg: #f6f3ee;
+  --superficie: #ffffff;
+  --superficie-2: #ebe6de;
+  --tinta: #1d1620;
+  --tinta-2: #3d3440;
+  --tinta-3: #574d58;
+  --linha: #ddd5ca;
+  --linha-forte: #a39888;
+
+  --ok: #05603b;
+  --ok-fundo: #e2f3e9;
+  --perigo: #b42318;
+  --perigo-fundo: #fdebe9;
+  --alerta: #8a4b00;
+  --alerta-fundo: #fff2d9;
+
+  // Cor da marca (coral): usada só sobre fundo escuro.
+  --marca: #ff8a65;
+
+  --t-sistema: #4a4452;
+  --t-wal: #1f5d7a;
+  --t-conector: #6f3a96;
+  --t-evento: #0f6b4f;
+  --t-snapshot: #8a4a00;
+  --t-smt: #a1336b;
+  --t-outbox: #a8361a;
+  --t-schema: #3c4bb0;
+  --t-server: #6b4e16;
+  --t-falha: #a3261c;
+  --t-api: #3f5560;
+  --cor-tipo: var(--t-sistema);
+
+  --term-fundo: #0f151b;
+  --term-fundo-2: #18212a;
+  --term-linha: #2c3843;
+  --term-tinta: #e6edf3;
+  --term-fraca: #9aa8b5;
+  --term-prompt: #ff8a65;
+  --term-postgres: #8fc7ff;
+  --term-connect: #f2b6ff;
+  --term-kafka: #7fe0c8;
+  --term-valkey: #ffd27a;
+  --term-server: #ffab91;
+  --term-ok: #63d996;
+  --term-media: #f5b74f;
+  --term-lenta: #ff8a94;
+
+  --fonte-display: 'Bricolage Grotesque Variable', 'Segoe UI', system-ui, sans-serif;
+  --fonte-texto: 'Instrument Sans Variable', 'Segoe UI', system-ui, sans-serif;
+  --fonte-mono:
+    'JetBrains Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  --raio: 6px;
+  --raio-grande: 10px;
+  --sombra: 0 1px 2px rgb(20 27 34 / 6%), 0 4px 14px rgb(20 27 34 / 5%);
+  --largura-nav: 276px;
+}
+
+$tipos: sistema, wal, conector, evento, snapshot, smt, outbox, schema, server, falha, api;
+
+@each $tipo in $tipos {
+  [data-tipo='#{$tipo}'] {
+    --cor-tipo: var(--t-#{$tipo});
+  }
+}

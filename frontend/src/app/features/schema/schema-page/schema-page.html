@@ -1,0 +1,147 @@
+<app-pagina-cabecalho tipo="schema" caminho="ALTER TABLE loja.clientes" titulo="Mudanças de schema">
+  <p>
+    Tabelas mudam: colunas aparecem, somem, mudam de tipo. No Postgres, a decodificação lógica
+    <strong>não envia o DDL</strong>; ela envia, junto de cada mudança de linha, a descrição atual
+    da tabela. Por isso o Debezium percebe a coluna nova no primeiro <code>INSERT</code> ou
+    <code>UPDATE</code> depois do <code>ALTER TABLE</code>, e o schema do evento muda ali.
+  </p>
+</app-pagina-cabecalho>
+
+<div class="grade-pagina">
+  <div class="lab">
+    <div class="callout">
+      <strong>Experimente</strong>
+      <ol>
+        <li>
+          Adicione a coluna <code>telefone</code> e insira um cliente: o campo aparece no evento.
+        </li>
+        <li>Remova a coluna e insira de novo: o campo some.</li>
+        <li>Procure DDL no tópico: não há nenhum evento de <code>ALTER TABLE</code>.</li>
+      </ol>
+      <p class="observe">
+        <strong>Observe:</strong> eventos antigos continuam no tópico com o formato antigo; quem
+        consome precisa aceitar os dois.
+      </p>
+    </div>
+
+    <section class="painel" aria-labelledby="titulo-colunas">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-colunas">1. A tabela loja.clientes</h2>
+        <button type="button" class="botao botao--mini" (click)="carregar()">Atualizar</button>
+      </div>
+      @if (estado(); as e) {
+        <ul class="chips" aria-label="Colunas de loja.clientes">
+          @for (c of e.colunas; track c.nome) {
+            <li class="chip" [class.chip--destaque]="c.nome === 'telefone'">
+              {{ c.nome }} · {{ c.tipo }}
+            </li>
+          }
+        </ul>
+        <div class="acoes">
+          @for (a of acoesSchema(e.temTelefone); track a) {
+            <button
+              type="button"
+              class="botao"
+              [class.botao--perigo]="a === 'REMOVER_TELEFONE'"
+              (click)="alterar(a)"
+              [disabled]="ocupado()"
+            >
+              {{ ddl[a] }}
+            </button>
+          }
+          <button
+            type="button"
+            class="botao botao--primario"
+            (click)="inserir()"
+            [disabled]="ocupado()"
+          >
+            INSERT em clientes
+          </button>
+        </div>
+      }
+      <div aria-live="polite">
+        @if (erro(); as mensagem) {
+          <p class="erro-msg" role="alert">{{ mensagem }}</p>
+        }
+        @if (aviso(); as mensagem) {
+          <p class="ok-msg">{{ mensagem }}</p>
+        }
+      </div>
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-ultimo">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-ultimo">2. O último evento de clientes</h2>
+      </div>
+      @if (estado(); as e) {
+        @if (e.ultimoEvento; as ev) {
+          <p class="fraco">
+            Campos no after: {{ e.camposNoUltimoEvento.join(', ') }}
+            @if (e.temTelefone && !e.camposNoUltimoEvento.includes('telefone')) {
+              <span class="badge badge--alerta"
+                >telefone ainda não apareceu: insira um cliente</span
+              >
+            }
+          </p>
+          <app-evento-cdc [evento]="ev" />
+        } @else {
+          <p class="vazio">Nenhum evento de clientes guardado ainda.</p>
+        }
+      }
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-ddl">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-ddl">3. Existe evento de DDL?</h2>
+      </div>
+      <button type="button" class="botao botao--tipo" (click)="buscarDdl()" [disabled]="ocupado()">
+        Procurar nos tópicos
+      </button>
+      @if (busca(); as b) {
+        <dl class="metricas">
+          <div>
+            <dt>Eventos lidos</dt>
+            <dd>{{ b.eventosLidos }}</dd>
+          </div>
+          <div>
+            <dt>Eventos de DDL</dt>
+            <dd>{{ b.eventosDdl }}</dd>
+          </div>
+        </dl>
+        <p>{{ b.explicacao }}</p>
+      }
+    </section>
+  </div>
+
+  <aside class="conceito" aria-labelledby="conceito-schema">
+    <h2 id="conceito-schema">Conceito</h2>
+
+    <h3>Relation messages</h3>
+    <p>
+      O <code>pgoutput</code> manda uma mensagem <em>Relation</em> com as colunas da tabela antes da
+      primeira mudança dela (e de novo quando a tabela muda). O Debezium usa isso para montar o
+      schema do evento; o DDL em si nunca passa pelo slot.
+    </p>
+
+    <h3>Outros bancos</h3>
+    <p>
+      No MySQL e no SQL Server o Debezium guarda um <em>schema history</em> num tópico e emite
+      eventos de DDL. No Postgres não há essa necessidade, nem esse tópico.
+    </p>
+
+    <h3>Compatibilidade</h3>
+    <p>
+      Adicionar uma coluna nula é seguro para quase todo consumidor. Remover ou mudar o tipo pode
+      quebrar quem espera o campo. Com um schema registry, as regras de compatibilidade barram
+      mudanças perigosas.
+    </p>
+
+    <app-tabela-endpoints [endpoints]="endpoints" />
+
+    <div class="callout callout--cuidado">
+      <strong>Cuidado</strong>
+      Uma coluna adicionada com <code>DEFAULT</code> não gera eventos para as linhas antigas: elas
+      só aparecem com o valor novo quando mudarem (ou num snapshot incremental).
+    </div>
+  </aside>
+</div>

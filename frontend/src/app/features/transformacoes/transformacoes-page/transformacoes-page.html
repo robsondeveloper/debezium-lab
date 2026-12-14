@@ -1,0 +1,167 @@
+<app-pagina-cabecalho tipo="smt" caminho="lab-transformado.clientes" titulo="Transformações (SMT)">
+  <p>
+    Uma <strong>SMT</strong> (single message transform) muda cada registro no caminho entre o
+    conector e o Kafka. O conector <code>lab-transformado</code> lê a mesma tabela
+    <code>clientes</code> que o <code>lab-loja</code>, por outro slot, mas aplica uma cadeia de
+    SMTs: tira o envelope, renomeia o tópico, descarta tombstones e pode mascarar o e-mail. O
+    resultado é um evento <em>plano</em>, mais fácil para quem consome.
+  </p>
+</app-pagina-cabecalho>
+
+<div class="grade-pagina">
+  <div class="lab">
+    <div class="callout">
+      <strong>Experimente</strong>
+      <ol>
+        <li>Compare o mesmo UPDATE nos dois tópicos: o envelope completo e o evento plano.</li>
+        <li>Ligue a máscara de e-mail e compare de novo.</li>
+        <li>Ligue o schema no JSON e veja o tamanho do evento explodir.</li>
+      </ol>
+      <p class="observe">
+        <strong>Observe:</strong> a máscara é aplicada no conector: o e-mail original nunca chega ao
+        tópico transformado.
+      </p>
+    </div>
+
+    <section class="painel" aria-labelledby="titulo-cadeia">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-cadeia">1. A cadeia de transformações</h2>
+        @if (estado()?.conector; as c) {
+          <app-estado-conector [estado]="c.estado" />
+        }
+      </div>
+      @if (estado(); as e) {
+        <ol class="passos-smt">
+          @for (s of e.smts; track s.nome) {
+            <li>
+              <strong class="mono">{{ s.nome }}</strong> · <code>{{ s.tipo }}</code> <br /><span
+                class="fraco"
+                >{{ s.descricao }}</span
+              >
+            </li>
+          }
+        </ol>
+        <div class="acoes">
+          <label class="campo-check">
+            <input
+              type="checkbox"
+              [checked]="e.mascararEmail"
+              [disabled]="ocupado()"
+              (change)="alterar(!e.mascararEmail, e.schemasJson)"
+            />
+            Mascarar o e-mail (column.mask.with)
+          </label>
+          <label class="campo-check">
+            <input
+              type="checkbox"
+              [checked]="e.schemasJson"
+              [disabled]="ocupado()"
+              (change)="alterar(e.mascararEmail, !e.schemasJson)"
+            />
+            Schema no JSON (value.converter.schemas.enable)
+          </label>
+        </div>
+      }
+      <div aria-live="polite">
+        @if (erro(); as mensagem) {
+          <p class="erro-msg" role="alert">{{ mensagem }}</p>
+        }
+        @if (aviso(); as mensagem) {
+          <p class="ok-msg">{{ mensagem }}</p>
+        }
+      </div>
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-comparar">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-comparar">2. Antes e depois</h2>
+      </div>
+      <form class="formulario" (submit)="$event.preventDefault(); comparar()">
+        <div class="campo campo--curto">
+          <label for="smt-cliente">id do cliente</label>
+          <input
+            id="smt-cliente"
+            type="number"
+            min="1"
+            [value]="clienteId()"
+            (input)="clienteId.set(numeroDe($event, 3))"
+          />
+        </div>
+        <div class="acoes">
+          <button type="submit" class="botao botao--primario" [disabled]="ocupado()">
+            UPDATE e comparar
+          </button>
+        </div>
+      </form>
+
+      @if (comparacao(); as c) {
+        <dl class="metricas">
+          <div>
+            <dt>{{ estado()?.topicoOriginal }}</dt>
+            <dd>{{ formatarBytes(c.bytesOriginal) }}</dd>
+          </div>
+          <div>
+            <dt>{{ estado()?.topicoTransformado }}</dt>
+            <dd>{{ formatarBytes(c.bytesTransformado) }}</dd>
+          </div>
+          <div>
+            <dt>Redução</dt>
+            <dd>{{ reducao() }}%</dd>
+          </div>
+        </dl>
+        <div class="grade-2">
+          <div>
+            <h3 class="subtitulo">Original (envelope)</h3>
+            @if (c.original; as o) {
+              <app-evento-cdc [evento]="o" />
+            } @else {
+              <p class="vazio">O evento não chegou a tempo.</p>
+            }
+          </div>
+          <div>
+            <h3 class="subtitulo">Transformado (plano)</h3>
+            @if (c.transformado; as t) {
+              <app-evento-cdc [evento]="t" />
+            } @else {
+              <p class="vazio">O evento não chegou a tempo.</p>
+            }
+          </div>
+        </div>
+      }
+    </section>
+  </div>
+
+  <aside class="conceito" aria-labelledby="conceito-smt">
+    <h2 id="conceito-smt">Conceito</h2>
+
+    <h3>ExtractNewRecordState (unwrap)</h3>
+    <p>
+      Troca o envelope pelo <code>after</code>. Campos do envelope podem ser copiados para a linha
+      com <code>add.fields</code> (aqui, <code>op</code> e <code>source.ts_ms</code> viram
+      <code>__op</code> e <code>__source_ts_ms</code>).
+    </p>
+
+    <h3>Roteamento e filtro</h3>
+    <p>
+      <code>RegexRouter</code> renomeia o tópico (<code>lab-transformado.loja.clientes</code> →
+      <code>lab-transformado.clientes</code>). Com
+      <code>delete.tombstone.handling.mode=rewrite</code>, o unwrap transforma o delete numa linha
+      com <code>__deleted=true</code>; o <code>Filter</code> com o predicado
+      <code>RecordIsTombstone</code> descarta os tombstones.
+    </p>
+
+    <h3>Mascaramento</h3>
+    <p>
+      <code>column.mask.with.12.chars</code> é uma opção do conector, não uma SMT: o valor é trocado
+      por asteriscos antes de sair do Debezium.
+    </p>
+
+    <app-tabela-endpoints [endpoints]="endpoints" />
+
+    <div class="callout callout--cuidado">
+      <strong>Cuidado</strong>
+      Achatar o evento perde informação: sem o before, o consumidor não sabe o que mudou. Use o
+      unwrap quando o destino só precisa do estado atual (um índice, um cache, um data lake).
+    </div>
+  </aside>
+</div>

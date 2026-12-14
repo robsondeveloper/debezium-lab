@@ -1,0 +1,232 @@
+<app-pagina-cabecalho tipo="api" caminho="API do Connect · SQL" titulo="Console">
+  <p>
+    Um console livre para o que as outras páginas não cobrem: qualquer chamada à
+    <strong>API REST do Kafka Connect</strong> e qualquer <strong>SQL</strong> no banco
+    <code>loja</code>. Algumas operações perigosas ficam bloqueadas; a lista no fim da página diz
+    quais e como fazer do jeito certo.
+  </p>
+</app-pagina-cabecalho>
+
+<div class="grade-pagina">
+  <div class="lab">
+    <div class="callout">
+      <strong>Experimente</strong>
+      <ol>
+        <li>Liste os tópicos que o <code>lab-loja</code> já usou.</li>
+        <li>
+          Consulte <code>pg_stat_replication</code>: cada conector ativo é uma conexão de
+          replicação.
+        </li>
+        <li>Tente um exemplo bloqueado e leia a alternativa.</li>
+      </ol>
+      <p class="observe">
+        <strong>Observe:</strong> o <code>application_name</code> em
+        <code>pg_stat_replication</code> mostra qual Debezium está em cada slot.
+      </p>
+    </div>
+
+    <section class="painel" aria-labelledby="titulo-connect">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-connect">1. API do Kafka Connect</h2>
+      </div>
+      <ul class="chips" aria-label="Exemplos de chamadas ao Connect">
+        @for (e of exemplosConnect; track e.rotulo) {
+          <li>
+            <button type="button" class="botao botao--mini" (click)="usarExemplo(e)">
+              {{ e.rotulo }}
+            </button>
+          </li>
+        }
+      </ul>
+      <form class="formulario" (submit)="$event.preventDefault(); enviarConnect()">
+        <div class="campo campo--curto">
+          <label for="con-metodo">Método</label>
+          <select id="con-metodo" (change)="metodo.set($any(valorDe($event)))">
+            @for (m of metodos; track m) {
+              <option [value]="m" [selected]="m === metodo()">{{ m }}</option>
+            }
+          </select>
+        </div>
+        <div class="campo campo--largo">
+          <label for="con-caminho">Caminho</label>
+          <input
+            id="con-caminho"
+            class="mono"
+            [value]="caminho()"
+            (input)="caminho.set(valorDe($event))"
+          />
+        </div>
+        <div class="campo campo--largo">
+          <label for="con-corpo">Corpo (JSON, opcional)</label>
+          <textarea
+            id="con-corpo"
+            class="textarea-mono"
+            rows="4"
+            [value]="corpo()"
+            (input)="corpo.set(valorDe($event))"
+          ></textarea>
+        </div>
+        <div class="acoes">
+          <button
+            type="submit"
+            class="botao botao--primario"
+            [disabled]="ocupado() || !!problemaConnect()"
+          >
+            Enviar
+          </button>
+        </div>
+      </form>
+      @if (problemaConnect(); as p) {
+        <p class="erro-campo">{{ p }}</p>
+      }
+      <div aria-live="polite">
+        @if (erroConnect(); as mensagem) {
+          <p class="erro-msg" role="alert">{{ mensagem }}</p>
+        }
+        @if (respostaConnect(); as r) {
+          <p>
+            <span class="status-http" [class.badge--ok]="r.status < 300">HTTP {{ r.status }}</span>
+          </p>
+          <app-visor-json [valor]="corpoResposta(r)" rotulo="resposta do Connect" [aberto]="true" />
+        }
+      </div>
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-sql">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-sql">2. SQL no banco loja</h2>
+      </div>
+      <ul class="chips" aria-label="Exemplos de SQL">
+        @for (e of exemplosSql; track e.rotulo) {
+          <li>
+            <button type="button" class="botao botao--mini" (click)="sql.set(e.sql)">
+              {{ e.rotulo }}
+            </button>
+          </li>
+        }
+      </ul>
+      <form class="formulario" (submit)="$event.preventDefault(); executarSql()">
+        <div class="campo campo--largo">
+          <label for="con-sql">SQL</label>
+          <textarea
+            id="con-sql"
+            class="textarea-mono"
+            rows="4"
+            [value]="sql()"
+            (input)="sql.set(valorDe($event))"
+          ></textarea>
+        </div>
+        <div class="acoes">
+          <button
+            type="submit"
+            class="botao botao--primario"
+            [disabled]="ocupado() || !sql().trim()"
+          >
+            Executar
+          </button>
+        </div>
+      </form>
+      <div aria-live="polite">
+        @if (erroSql(); as mensagem) {
+          <p class="erro-msg" role="alert">{{ mensagem }}</p>
+        }
+        @if (tabela(); as t) {
+          @if (t.linhasAfetadas !== null) {
+            <p class="ok-msg">{{ t.linhasAfetadas }} linha(s) afetada(s).</p>
+          }
+          @for (a of t.avisos; track $index) {
+            <p class="aviso-msg">{{ a }}</p>
+          }
+          @if (t.colunas.length) {
+            <div class="rolagem-x" tabindex="0" role="region" aria-label="Tabela: resultado do SQL">
+              <table class="tabela tabela--compacta">
+                <caption class="sr-only">
+                  Resultado do SQL
+                </caption>
+                <thead>
+                  <tr>
+                    @for (c of t.colunas; track c) {
+                      <th scope="col">{{ c }}</th>
+                    }
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (linha of t.linhas; track $index) {
+                    <tr>
+                      @for (c of t.colunas; track c) {
+                        <td class="mono">{{ celula(linha[c]) }}</td>
+                      }
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td [attr.colspan]="t.colunas.length" class="vazio">Nenhuma linha.</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+            @if (t.truncado) {
+              <p class="fraco">Mostrando as primeiras 200 linhas.</p>
+            }
+          }
+        }
+      </div>
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-bloqueios">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-bloqueios">3. O que o console bloqueia</h2>
+      </div>
+      <div class="rolagem-x" tabindex="0" role="region" aria-label="Tabela: bloqueios">
+        <table class="tabela tabela--compacta">
+          <caption class="sr-only">
+            Operações bloqueadas pelo console
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Alvo</th>
+              <th scope="col">Regra</th>
+              <th scope="col">Motivo</th>
+              <th scope="col">Alternativa</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (b of bloqueios(); track b.regra) {
+              <tr>
+                <td>{{ b.alvo }}</td>
+                <th scope="row" class="mono">{{ b.regra }}</th>
+                <td>{{ b.motivo }}</td>
+                <td>{{ b.alternativa }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <aside class="conceito" aria-labelledby="conceito-console">
+    <h2 id="conceito-console">Conceito</h2>
+
+    <h3>Tudo é HTTP</h3>
+    <p>
+      O Kafka Connect não tem CLI própria: tudo passa pela API REST. Criar, alterar, pausar, validar
+      e ler offsets são chamadas HTTP, fáceis de automatizar e de versionar.
+    </p>
+
+    <h3>As visões do Postgres</h3>
+    <p>
+      <code>pg_replication_slots</code> mostra os slots; <code>pg_stat_replication</code>, quem está
+      conectado agora; <code>pg_stat_replication_slots</code>, quanto cada slot decodificou e quanto
+      precisou derramar em disco (<em>spill</em>) por causa de transações grandes.
+    </p>
+
+    <app-tabela-endpoints [endpoints]="endpoints" />
+
+    <div class="callout callout--cuidado">
+      <strong>Cuidado</strong>
+      O console roda como <code>lab_admin</code>, dono do banco. Respostas do Connect com senhas
+      voltam mascaradas aqui, mas o <code>curl</code> direto na porta 28083 mostra tudo.
+    </div>
+  </aside>
+</div>

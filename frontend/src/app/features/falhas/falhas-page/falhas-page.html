@@ -1,0 +1,185 @@
+<app-pagina-cabecalho tipo="falha" caminho="pg_replication_slots" titulo="Falhas e recuperação">
+  <p>
+    O que acontece quando o Kafka Connect cai? O slot <code>lab_loja</code> continua no Postgres,
+    marcando a última posição confirmada, e o WAL a partir dali <strong>fica retido</strong>. Quando
+    o Connect volta, o conector retoma do offset e não perde nada. O preço: o WAL retido ocupa
+    disco, e alguns eventos podem chegar <strong>duas vezes</strong>.
+  </p>
+</app-pagina-cabecalho>
+
+<div class="grade-pagina">
+  <div class="lab">
+    <div class="callout">
+      <strong>Experimente</strong>
+      <ol>
+        <li>No terminal da sua máquina: <code>docker compose stop connect</code>.</li>
+        <li>Gere 50 mudanças e veja o WAL retido de <code>lab_loja</code> crescer.</li>
+        <li><code>docker compose start connect</code> e espere o conector voltar a RUNNING.</li>
+        <li>Confira: os 50 UPDATEs estão no tópico (e talvez algum repetido).</li>
+      </ol>
+      <p class="observe">
+        <strong>Observe:</strong> o slot fica <em>inativo</em> enquanto o Connect está fora, e o WAL
+        retido só cai depois que o conector confirma o LSN de novo.
+      </p>
+    </div>
+
+    <section class="painel" aria-labelledby="titulo-estado-falhas">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-estado-falhas">1. Agora</h2>
+        <label class="campo-check">
+          <input
+            type="checkbox"
+            [checked]="automatico()"
+            (change)="automatico.set(!automatico())"
+          />
+          Atualizar a cada 3 s
+        </label>
+      </div>
+      @if (estado(); as e) {
+        <dl class="metricas">
+          <div>
+            <dt>Kafka Connect</dt>
+            <dd>
+              @if (e.connectDisponivel) {
+                <span class="badge badge--ok">no ar</span>
+              } @else {
+                <span class="badge badge--perigo">fora do ar</span>
+              }
+            </dd>
+          </div>
+          @for (c of e.conectores; track c.nome) {
+            <div>
+              <dt>{{ c.nome }}</dt>
+              <dd><app-estado-conector [estado]="c.estado" /></dd>
+            </div>
+          }
+          <div>
+            <dt>LSN atual</dt>
+            <dd class="mono">{{ e.lsnAtual }}</dd>
+          </div>
+          <div>
+            <dt>heartbeat.interval.ms</dt>
+            <dd>{{ e.heartbeatMs }}</dd>
+          </div>
+          <div>
+            <dt>max_slot_wal_keep_size</dt>
+            <dd class="mono">{{ e.maxSlotWalKeepSize }}</dd>
+          </div>
+        </dl>
+        <app-tabela-slots [slots]="e.slots" />
+      } @else {
+        <p class="vazio">Lendo…</p>
+      }
+    </section>
+
+    <section class="painel" aria-labelledby="titulo-conferencia">
+      <div class="painel__topo">
+        <h2 class="painel__titulo" id="titulo-conferencia">2. Gere mudanças e confira</h2>
+        @if (intervalo(); as i) {
+          <span class="painel__nota">LSN {{ i.inicial }} → {{ i.final }}</span>
+        }
+      </div>
+      <div class="acoes">
+        <button
+          type="button"
+          class="botao botao--primario"
+          (click)="gerar()"
+          [disabled]="ocupado()"
+        >
+          Gerar 50 mudanças
+        </button>
+        <button
+          type="button"
+          class="botao botao--tipo"
+          (click)="conferir()"
+          [disabled]="ocupado() || !intervalo()"
+        >
+          Conferir o tópico
+        </button>
+        <button
+          type="button"
+          class="botao botao--fantasma"
+          (click)="zerar()"
+          [disabled]="ocupado()"
+        >
+          Zerar
+        </button>
+      </div>
+      <div aria-live="polite">
+        @if (erro(); as mensagem) {
+          <p class="erro-msg" role="alert">{{ mensagem }}</p>
+        }
+        @if (lotes().length) {
+          <p class="fraco">
+            {{ lotes().length }} lote(s), {{ lotes().length * 50 }} UPDATEs em loja.produtos.
+          </p>
+        }
+      </div>
+      @if (conferencia(); as c) {
+        <dl class="metricas">
+          <div>
+            <dt>Eventos no intervalo</dt>
+            <dd>{{ c.eventosNoIntervalo }}</dd>
+          </div>
+          <div>
+            <dt>Únicos</dt>
+            <dd>{{ c.unicos }} de {{ lotes().length * 50 }}</dd>
+          </div>
+          <div>
+            <dt>Repetidos</dt>
+            <dd>
+              <span class="badge" [class.badge--alerta]="c.duplicados > 0">{{ c.duplicados }}</span>
+            </dd>
+          </div>
+        </dl>
+        @if (c.unicos < lotes().length * 50) {
+          <p class="aviso-msg">
+            Ainda faltam eventos: o conector pode estar parado ou ainda processando. Confira de novo
+            daqui a pouco.
+          </p>
+        }
+        @if (c.exemplos.length) {
+          <ul class="chips">
+            @for (x of c.exemplos; track x.chave + x.lsn) {
+              <li class="chip">{{ x.chave }} @ {{ x.lsn }} · {{ x.vezes }}×</li>
+            }
+          </ul>
+        }
+      }
+    </section>
+  </div>
+
+  <aside class="conceito" aria-labelledby="conceito-falhas">
+    <h2 id="conceito-falhas">Conceito</h2>
+
+    <h3>Sem perda, com repetição</h3>
+    <p>
+      O Debezium só confirma um LSN no slot depois que o Connect grava o offset, e o offset só é
+      gravado de tempos em tempos (<code>offset.flush.interval.ms</code>). Se o Connect cai entre um
+      flush e outro, os eventos desde o último offset são reenviados. Daí a entrega
+      <em>at-least-once</em>.
+    </p>
+
+    <h3>WAL retido</h3>
+    <p>
+      Um slot inativo segura o WAL para sempre. <code>max_slot_wal_keep_size</code> limita isso: se
+      o slot passar do limite, o Postgres o invalida (<code>wal_status = lost</code>) e o conector
+      precisa de um snapshot novo.
+    </p>
+
+    <h3>Heartbeat</h3>
+    <p>
+      Se as tabelas capturadas não mudam mas o resto do banco sim, o slot não avança e o WAL
+      acumula. O <code>heartbeat.interval.ms</code> faz o conector confirmar o LSN periodicamente,
+      mesmo sem eventos.
+    </p>
+
+    <app-tabela-endpoints [endpoints]="endpoints" />
+
+    <div class="callout callout--cuidado">
+      <strong>Cuidado</strong>
+      Monitore o WAL retido de cada slot e alerte bem antes do disco encher. Um conector apagado sem
+      apagar o slot é a causa mais comum de banco parado por falta de espaço.
+    </div>
+  </aside>
+</div>
