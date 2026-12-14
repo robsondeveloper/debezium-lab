@@ -1,0 +1,217 @@
+# ---------------------------------------------------------------------------
+# Debezium Lab — sobe tudo com:  docker compose up -d --build
+#
+# Portas (todas fora do padrão para não conflitar com outros containers):
+#   Frontend       25200  (padrão seria 80/4200)  → interface de estudo (Angular + nginx)
+#   Backend        29080  (padrão seria 8080)     → API didática (Quarkus), Swagger em /q/swagger-ui
+#   Postgres       25436  (padrão seria 5432)     → banco "loja" (wal_level=logical); dentro da rede continua 5432
+#   Kafka          29095  (padrão seria 9092)     → listener EXTERNAL (clientes no host); porta igual dentro e fora
+#   Kafka Connect  28083  (padrão seria 8083)     → API REST do Connect (conectores Debezium)
+#   Valkey         36379  (padrão seria 6379)     → streams gravados pelo Debezium Server (26379 é do valkey-lab)
+#   Debezium Server —     (só na rede interna, debezium-server:8080) → CDC sem Kafka, health em /q/health
+# O listener INTERNAL do Kafka (19092) e o CONTROLLER (9093) ficam só na rede interna do compose.
+# As portas são publicadas apenas em 127.0.0.1 (só esta máquina acessa).
+# ---------------------------------------------------------------------------
+name: debezium-lab
+
+services:
+  # -------------------------------------------------------------------------
+  # Postgres 18 com wal_level=logical (o Debezium 3.7 testa o conector com o Postgres 14 a 18)
+  # -------------------------------------------------------------------------
+  postgres:
+    image: postgres:18.7-alpine
+    container_name: debezium-lab-postgres
+    # wal_level só vale no boot: o arquivo comentado é lido desde a primeira subida
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    environment:
+      POSTGRES_DB: loja
+      POSTGRES_USER: lab_admin
+      POSTGRES_PASSWORD: lab_admin_senha
+      TZ: America/Cuiaba
+    ports:
+      - "127.0.0.1:25436:5432"
+    volumes:
+      - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      # Só roda com o volume vazio: mudou o init.sql? docker compose down -v
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      # Postgres 18: PGDATA versionado em /var/lib/postgresql/18/docker; monta-se o diretório pai
+      - postgres-dados:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "lab_admin", "-d", "loja"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------------
+  # Kafka 4.4 (KRaft, um nó): tópicos de CDC e os tópicos internos do Kafka Connect
+  # -------------------------------------------------------------------------
+  kafka:
+    image: apache/kafka:4.4.0
+    container_name: debezium-lab-kafka
+    hostname: kafka
+    environment:
+      # Identificador usado para FORMATAR o armazenamento na primeira subida (volume de outro cluster = não sobe)
+      CLUSTER_ID: ZGViZXppdW0tbGFiLWthZmth
+      KAFKA_HEAP_OPTS: -Xms384m -Xmx384m
+      TZ: America/Cuiaba
+    volumes:
+      - ./kafka/server.properties:/mnt/shared/config/server.properties:ro
+      - kafka-dados:/var/lib/kafka/data
+    ports:
+      - "127.0.0.1:29095:29095"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 20s
+      retries: 30
+      start_period: 15s
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------------
+  # Kafka Connect com os conectores Debezium (API REST). Modo distribuído: conectores, offsets e status
+  # vivem em tópicos do Kafka; o backend registra os conectores pelo "Preparar dados".
+  # -------------------------------------------------------------------------
+  connect:
+    image: quay.io/debezium/connect:3.7.1.Final
+    container_name: debezium-lab-connect
+    environment:
+      # Variáveis do entrypoint da imagem Debezium (viram CONNECT_* em connect-distributed.properties)
+      BOOTSTRAP_SERVERS: kafka:19092
+      GROUP_ID: lab-connect
+      CONFIG_STORAGE_TOPIC: lab-connect-configs
+      OFFSET_STORAGE_TOPIC: lab-connect-offsets
+      STATUS_STORAGE_TOPIC: lab-connect-status
+      # A imagem não tem variável própria para o fator de replicação: toda variável CONNECT_* vira propriedade
+      # do worker (CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR → config.storage.replication.factor).
+      # Um broker só = RF 1 (o padrão 3 impediria o Connect de criar os tópicos internos).
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: "1"
+      # Grava os offsets dos conectores a cada 10 s (padrão 60 s). Um restart forçado reprocessa no máximo
+      # esse intervalo: as duplicatas do módulo 10. Aqui a imagem tem variável própria: o entrypoint sobrescreve
+      # CONNECT_OFFSET_FLUSH_INTERVAL_MS com OFFSET_FLUSH_INTERVAL_MS (padrão 60000).
+      OFFSET_FLUSH_INTERVAL_MS: "10000"
+      # Endereço que o worker anuncia aos outros workers (o lab tem um só)
+      CONNECT_REST_ADVERTISED_HOST_NAME: connect
+      HEAP_OPTS: -Xms256m -Xmx512m
+      TZ: America/Cuiaba
+    ports:
+      - "127.0.0.1:28083:8083"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8083/connectors > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------------
+  # Valkey: destino do Debezium Server (um stream por tabela) e onde ele guarda os próprios offsets
+  # -------------------------------------------------------------------------
+  valkey:
+    image: valkey/valkey:9.2.2-alpine
+    container_name: debezium-lab-valkey
+    # appendonly: os streams e o hash de offsets sobrevivem a um restart (volume valkey-dados)
+    command: ["valkey-server", "--appendonly", "yes", "--save", ""]
+    environment:
+      TZ: America/Cuiaba
+    ports:
+      - "127.0.0.1:36379:6379"
+    volumes:
+      - valkey-dados:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------------
+  # Debezium Server: o mesmo conector Postgres, sem Kafka, entregando em Valkey Streams
+  # -------------------------------------------------------------------------
+  debezium-server:
+    image: quay.io/debezium/server:3.7.1.Final
+    container_name: debezium-lab-debezium-server
+    environment:
+      JAVA_OPTS: -Xms128m -Xmx256m
+      TZ: America/Cuiaba
+    volumes:
+      - ./debezium-server/application.properties:/debezium/config/application.properties:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/q/health/ready > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------------
+  # Backend didático (Quarkus): fala com o Postgres, o Connect, o Kafka, o Valkey e o Debezium Server.
+  # Nunca recebe o docker.sock: parar e subir containers (módulo 10) é com você, no terminal.
+  # -------------------------------------------------------------------------
+  backend:
+    build: ./backend
+    image: debezium-lab-backend:latest
+    container_name: debezium-lab-backend
+    environment:
+      LAB_POSTGRES_JDBC_URL: jdbc:postgresql://postgres:5432/loja
+      LAB_POSTGRES_USUARIO: lab_admin
+      LAB_POSTGRES_SENHA: lab_admin_senha
+      CONNECT_URL: http://connect:8083
+      KAFKA_BOOTSTRAP: kafka:19092
+      VALKEY_URL: redis://valkey:6379
+      DEBEZIUM_SERVER_URL: http://debezium-server:8080
+      TZ: America/Cuiaba
+    ports:
+      - "127.0.0.1:29080:29080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      connect:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      # A imagem JRE não tem curl/wget: o /dev/tcp do bash chama o health check
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/29080 && printf 'GET /q/health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------------
+  # Frontend (Angular servido pelo nginx sem root); o nginx repassa /v1 ao backend (inclusive o SSE)
+  # -------------------------------------------------------------------------
+  frontend:
+    build: ./frontend
+    image: debezium-lab-frontend:latest
+    container_name: debezium-lab-frontend
+    ports:
+      - "127.0.0.1:25200:25200"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  # PGDATA do Postgres (WAL em pg_wal/, slots em pg_replslot/)
+  postgres-dados:
+  # Segmentos dos tópicos de CDC e dos tópicos internos do Connect, metadados do KRaft
+  kafka-dados:
+  # Streams do Debezium Server e o hash de offsets dele (appendonly.aof)
+  valkey-dados:
